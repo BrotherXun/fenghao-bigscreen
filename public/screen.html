@@ -7,6 +7,18 @@
     <link rel="stylesheet" href="./screen.css?v=21" />
     <style>
       #screenApp[hidden], #screenStartup[hidden], #screenStartup [hidden] { display: none !important; }
+      a.terminal-guide { display:inline-flex; align-items:center; justify-content:center; text-decoration:none; white-space:nowrap; font-weight:600; color:var(--blue); min-height:40px; padding:0 14px; border-radius:9px; border:1px solid #c7ddff; background:#f1f7ff; }
+      a.terminal-guide:hover, a.terminal-guide:focus-visible { background:#e3efff; border-color:var(--blue); }
+      .admin-login-actions, .top-right, .assistant-actions { flex-wrap:wrap; }
+      @media(max-width:1100px) { .assistant-actions {justify-content:flex-end} .top-right .device-tag {display:none} }
+      @media(max-width:750px) {
+        .assistant-header,.term-top {flex-wrap:wrap; gap:10px}
+        .assistant-heading-spacer {display:none}
+        .assistant-actions,.top-right {justify-content:flex-start}
+        .assistant-heading h2 {font-size:23px}
+        .assistant-actions .assistant-nav-entry,a.terminal-guide {font-size:14px; padding:0 10px}
+        .term-top {padding:10px 0}
+      }
     </style>
   </head>
   <body>
@@ -43,6 +55,7 @@
               <i class="dot"></i>{{ sessionStatusLabel }}
             </span>
             <span class="device-tag"><small>学习终端</small>{{ device.deviceName || deviceId }}</span>
+            <a class="terminal-guide" href="https://118.31.223.11/worker-guide/index.html" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" aria-label="工人和组长使用手册（新窗口）">使用手册</a>
             <button class="btn-ghost" type="button" @click="openAssistant">安全问答</button>
             <button class="btn-ghost admin-entry" type="button" @click="openAdminVideoCenter" :aria-expanded="adminVideoOpen">
               {{ adminSession ? '视频查看' : '项目管理员登录' }}
@@ -192,6 +205,7 @@
                 </div>
               </div>
               <div class="assistant-actions">
+                <a class="terminal-guide" href="https://118.31.223.11/worker-guide/index.html" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" aria-label="工人和组长使用手册（新窗口）">使用手册</a>
                 <button class="btn-ghost assistant-nav-entry" type="button" @click="openDispatchLearning">扫码学习</button>
                 <button class="btn-ghost assistant-nav-entry" type="button" @click="openAdminVideoCenter">视频播放</button>
                 <button class="btn-ghost" type="button" @click="toggleAssistantView">{{ assistantViewMode === 'voice' ? '查看对话记录' : '返回语音模式' }}</button>
@@ -291,17 +305,26 @@
           <header class="admin-login-header">
             <div>
               <p class="admin-kicker">丰浩安全教育终端</p>
-              <h2 id="screenAccessTitle">{{ accessState === 'expired' ? '本次会话已到期' : '开始使用大屏' }}</h2>
-              <p>{{ accessToken ? '每次成功开启扣 1 次，有效期 24 小时。' : '请打开管理员提供的大屏授权链接。' }}</p>
+              <h2 id="screenAccessTitle">{{ !accessToken ? '请先载入大屏授权链接' : (accessState === 'expired' ? '本次会话已到期' : '开始使用大屏') }}</h2>
+              <p>{{ accessToken ? '每次成功开启扣 1 次，有效期 24 小时。' : '当前地址没有授权信息。请粘贴管理员发来的完整链接，载入链接不扣次数。' }}</p>
             </div>
           </header>
           <div class="admin-login-form">
-            <p :class="['expired', 'invalid', 'exhausted', 'error'].includes(accessState) ? 'admin-form-error' : 'muted'" role="status">{{ accessMessage }}</p>
+            <div v-if="!accessToken" class="admin-field">
+              <label for="accessLink">大屏授权链接</label>
+              <input id="accessLink" ref="accessLink" type="password" placeholder="粘贴完整链接，含 #token= 后的内容"
+                autocomplete="off" autocapitalize="off" spellcheck="false" :aria-invalid="!!accessLinkError"
+                aria-describedby="accessHint" @input="accessLinkError = ''" @keydown.enter.prevent="loadAccessLink" />
+              <p id="accessHint" :class="accessLinkError ? 'admin-form-error' : 'muted'" role="status">{{ accessLinkError || '没有链接？请联系项目管理员。只看手册可直接点下方按钮。' }}</p>
+            </div>
+            <p v-else :class="['expired', 'invalid', 'exhausted', 'error'].includes(accessState) ? 'admin-form-error' : 'muted'" role="status">{{ accessMessage }}</p>
             <div class="admin-login-actions">
-              <button class="btn-primary" type="button" @click="startAccessSession" :disabled="accessBusy || !accessToken || accessState === 'exhausted'">{{ accessBusy ? '正在连接' : (accessSession ? '重试恢复（不扣次）' : (accessState === 'expired' ? '重新开始（扣 1 次）' : (accessRequestId ? '重试本次开启' : '开始使用（扣 1 次）'))) }}</button>
+              <a class="terminal-guide" href="https://118.31.223.11/worker-guide/index.html" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" aria-label="工人和组长使用手册（新窗口）">工人和组长手册</a>
+              <button v-if="!accessToken" class="btn-primary" type="button" @click="loadAccessLink">载入授权链接</button>
+              <button v-else class="btn-primary" type="button" @click="startAccessSession" :disabled="accessBusy || !accessToken || accessState === 'exhausted'">{{ accessBusy ? '正在连接' : (accessSession ? '重试恢复（不扣次）' : (accessState === 'expired' ? '重新开始（扣 1 次）' : (accessRequestId ? '重试本次开启' : '开始使用（扣 1 次）'))) }}</button>
             </div>
           </div>
-          <footer class="admin-login-footnote">微信预览和本次会话内刷新不扣次数；同一链接可在其他电脑独立使用。</footer>
+          <footer class="admin-login-footnote">看手册和预览链接不扣次。成功开启一次大屏会话扣 1 次。</footer>
         </article>
       </section>
 
@@ -496,6 +519,6 @@
     <script data-screen-runtime src="./vendor/qrcode.min.js"></script>
     <script data-screen-runtime src="./api.js?v=8"></script>
     <script data-screen-runtime src="./screen-voice.js?v=7"></script>
-    <script data-screen-runtime src="./screen.js?v=22"></script>
+    <script data-screen-runtime src="./screen.js?v=24"></script>
   </body>
 </html>

@@ -7,7 +7,7 @@ const screenApp = createApp({
     let savedAccess = null;
     try { savedAccess = JSON.parse(sessionStorage.getItem("fenghao-screen-access") || "null"); } catch (_) { /* 登录页仍可展示。 */ }
     const accessMode = fragment.has("token") || (!params.has("deviceId") && savedAccess?.mode === "token");
-    const accessToken = fragment.has("token") ? fragment.get("token") : (savedAccess?.token || "");
+    const accessToken = (fragment.has("token") ? fragment.get("token") : (savedAccess?.token || "")).trim();
     if (!accessMode || savedAccess?.token !== accessToken) savedAccess = null;
     let deviceId = params.get("deviceId") || "";
     let deviceToken = params.get("deviceToken") || "";
@@ -38,7 +38,8 @@ const screenApp = createApp({
       accessRequestId: savedAccess?.requestId || "",
       accessState: savedAccess?.session ? "restoring" : "ready",
       accessBusy: false,
-      accessMessage: "点击开始使用后开启本次大屏会话，成功开启扣 1 次；本次会话内刷新不扣次。",
+      accessLinkError: "",
+      accessMessage: "请确认后再点「开始使用」。本次会话内刷新不重复扣次。",
       deviceId,
       deviceToken,
       device: {},
@@ -254,6 +255,7 @@ const screenApp = createApp({
     };
     if (this.accessMode || !this.deviceId || !this.deviceToken) {
       this.accessMode = true;
+      window.addEventListener?.("hashchange", this.onAccessLinkChange);
       if (this.accessSession) await this.restoreAccessSession();
       return;
     }
@@ -261,6 +263,7 @@ const screenApp = createApp({
     await Promise.all([this.init(), this.openAssistant()]);
   },
   beforeUnmount() {
+    window.removeEventListener?.("hashchange", this.onAccessLinkChange);
     FenghaoApi.onAccessRejected = null;
     this.sessionEpoch += 1;
     this.stopPolling();
@@ -274,6 +277,39 @@ const screenApp = createApp({
     this.pauseAdminVideo();
   },
   methods: {
+    // The fragment can change without a navigation if the user pastes the full
+    // invitation into a tab that is already on the bare screen address.
+    onAccessLinkChange() {
+      if (!this.accessMode || this.accessSession || this.accessBusy) return false;
+      const token = new URLSearchParams((location.hash || "").slice(1)).get("token")?.trim();
+      if (token == null || token === this.accessToken) return false;
+      // Recreate the preview and its request id together before another link can be started.
+      location.reload();
+      return true;
+    },
+    loadAccessLink() {
+      if (!this.accessMode || this.accessToken || this.accessSession || this.accessBusy) return;
+      const input = this.$refs.accessLink;
+      const text = input.value.trim();
+      input.value = "";
+      this.accessLinkError = "";
+      try {
+        const url = new URL(text);
+        const tokens = new URLSearchParams(url.hash.slice(1)).getAll("token");
+        if (url.origin !== location.origin || url.username || url.password ||
+            !["/screen.html", "/"].includes(url.pathname) || tokens.length !== 1 ||
+            !tokens[0] || tokens[0].length > 256 || /\s/.test(tokens[0])) throw Error();
+        // Only keep the fragment on our own page. Reuse the normal preview,
+        // request-id and restoration logic. Only Start may create a session.
+        history.replaceState(null, "", "/screen.html#" + new URLSearchParams({ token: tokens[0] }));
+        location.reload();
+      } catch (_) {
+        this.accessLinkError = text
+          ? "这不是本站完整的大屏授权链接。请复制管理员发来的整条链接，包括 #token= 后的内容。"
+          : "请先粘贴管理员发来的大屏授权链接。";
+        input.focus();
+      }
+    },
     saveAccessSession() {
       try {
         sessionStorage.setItem("fenghao-screen-access", JSON.stringify({ mode: "token", token: this.accessToken,
@@ -359,6 +395,7 @@ const screenApp = createApp({
     async startAccessSession() {
       if (this.accessBusy || this.accessState === "active" || this.accessState === "exhausted") return;
       if (this.accessSession) return this.restoreAccessSession();
+      if (this.onAccessLinkChange()) return;
       if (!this.accessToken) {
         this.accessMessage = "请使用管理员提供的大屏授权链接打开页面。";
         return;
@@ -480,6 +517,8 @@ const screenApp = createApp({
       }
       this.closeAdminVideoCenter({ resumeDispatch: false }); this.closeAssistant({ resumeDispatch: false });
       this.$refs.learningVideo?.pause(); this.sessionEpoch++; this.stopPolling();
+      // Requests for the old personal session no longer own this flag.
+      this.busy = false;
       this.learningMode = "dispatch"; this.stage = "dispatch"; this.error = ""; this.dispatchError = "";
       if (this.accessMode) { try { this.saveAccessSession(); } catch (_) { /* 本次仍可读取分发。 */ } }
       await this.startDispatchPolling();
@@ -579,12 +618,14 @@ const screenApp = createApp({
     async init() {
       if (!this.canUseScreen()) return;
       const deviceToken = this.deviceToken;
+      const epoch = this.sessionEpoch;
+      const current = () => epoch === this.sessionEpoch && deviceToken === this.deviceToken && this.canUseScreen();
       this.stage = "boot";
       this.error = "";
       try {
         if (!this.deviceId || !this.deviceToken) throw new Error("请由管理员配置设备编号与设备令牌后启动大屏。");
         const device = await FenghaoApi.screenConfig(this.deviceId, deviceToken);
-        if (deviceToken !== this.deviceToken || !this.canUseScreen()) return;
+        if (!current()) return;
         this.device = device;
         if (this.learningMode !== "personal") {
           this.stage = "dispatch";
@@ -595,11 +636,11 @@ const screenApp = createApp({
           this.session = { sessionId: this.device.currentSessionId };
           this.stage = "waiting";
           await this.pollSession();
-          if (deviceToken !== this.deviceToken || !this.canUseScreen()) return;
+          if (!current()) return;
           this.startPolling();
         } else await this.createSession();
       } catch (error) {
-        this.error = error.message || "大屏机初始化失败";
+        if (current()) this.error = error.message || "大屏机初始化失败";
       }
     },
     async createSession() {

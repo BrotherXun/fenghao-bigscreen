@@ -354,3 +354,47 @@ test("授权到期后迟到设备配置不能恢复旧学习或继续命令请�
   assert.equal(f.screen.device.deviceId, undefined);
   assert.equal(f.screen.session.sessionId, undefined);
 });
+
+test("建个人学习场次时切回扫码，再进入个人学习仍能正常轮询", async () => {
+  let creating = true;
+  const pending = deferred();
+  const f = loadScreen(call => {
+    if (call.url.endsWith('/config')) return {deviceId:'R-A1', currentSessionId:creating ? null : 'S1'};
+    if (call.url.endsWith('/video-dispatch')) return null;
+    if (call.url.endsWith('/screen-sessions')) return pending.promise;
+    return backend(call);
+  }, {hash});
+  await mount(f);
+  await f.screen.startAccessSession();
+  const opening = f.screen.openPersonalLearning();
+  for(let n=0;n<20&&!f.screen.busy;n++) await Promise.resolve();
+  assert.equal(f.screen.busy,true);
+  await f.screen.openDispatchLearning();
+  creating = false;
+  pending.resolve({sessionId:'S1',status:'waiting_scan'});
+  await opening;
+  assert.equal(f.screen.stage,'dispatch');
+  await f.screen.openPersonalLearning();
+  assert.equal(f.screen.busy,false);
+  assert.equal(f.screen.session.status,'waiting_scan');
+  assert.equal(f.calls.filter(c=>c.url===ACCESS).length,1);
+});
+
+test("切换为现场扫码后，先前的个人学习初始化错误不再显示", async () => {
+  const pending = deferred();
+  let slow = false;
+  const f = loadScreen(call => {
+    if (slow && call.url.endsWith('/config')) return pending.promise;
+    if (call.url.endsWith('/video-dispatch')) return null;
+    return backend(call);
+  }, {hash});
+  await mount(f);
+  await f.screen.startAccessSession();
+  slow = true;
+  const opening = f.screen.openPersonalLearning();
+  await f.screen.openDispatchLearning();
+  pending.reject(new Error("previous mode offline"));
+  await opening;
+  assert.equal(f.screen.stage,'dispatch');
+  assert.equal(f.screen.error,'');
+});
